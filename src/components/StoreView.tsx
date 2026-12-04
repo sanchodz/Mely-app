@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { sounds } from '../utils/audio';
 import { useAuth } from '../context/AuthContext';
 import { usePerks, useShop, usePurchase } from '../hooks/useShop';
-import { useClaimDailyBonus, useCoinPacks, useRecharge, useRedeemCode, useWallet, useWalletHistory } from '../hooks/useWallet';
+import { syncPendingPlayPurchases, useClaimDailyBonus, useCoinPacks, usePlayPrices, usePlayRecharge, useRedeemCode, useWallet, useWalletHistory } from '../hooks/useWallet';
+import { isPlayBillingPlatform, PlayPurchaseCancelled } from '../lib/playBilling';
+import { useQueryClient } from '@tanstack/react-query';
 import { useWhoLikedMe } from '../hooks/useDiscover';
 import type { CoinPack, ShopItem } from '../types';
 import { Skeleton } from './ui/skeleton';
@@ -69,7 +71,10 @@ export const StoreView: React.FC<StoreViewProps> = ({ onOpenLikes, onOpenDiscove
   const { data: whoLikedMe } = useWhoLikedMe();
   const { data: perks } = usePerks();
   const purchase = usePurchase();
-  const recharge = useRecharge();
+  const recharge = usePlayRecharge();
+  const playPrices = usePlayPrices(coinPacks).data;
+  const canBuyCoins = isPlayBillingPlatform();
+  const queryClient = useQueryClient();
   const redeemCode = useRedeemCode();
   const claimDailyBonus = useClaimDailyBonus();
 
@@ -196,20 +201,42 @@ export const StoreView: React.FC<StoreViewProps> = ({ onOpenLikes, onOpenDiscove
     );
   };
 
+  // Compras pagadas que no llegaron a acreditarse (app cerrada, sin red): se reintentan al abrir la tienda.
+  useEffect(() => {
+    if (!canBuyCoins) return;
+    syncPendingPlayPurchases()
+      .then((coins) => {
+        if (coins > 0) {
+          toast.success(`Acreditamos ${coins.toLocaleString('es-AR')} coins de una compra anterior`);
+          queryClient.invalidateQueries({ queryKey: ['wallet'] });
+          queryClient.invalidateQueries({ queryKey: ['walletHistory'] });
+        }
+      })
+      .catch(() => undefined);
+  }, [canBuyCoins, queryClient]);
+
   const handleRecharge = (pack: CoinPack) => {
-    sounds.playCoins();
+    if (!canBuyCoins || !user) {
+      toast.info('Las recargas de coins se compran desde la app de Android');
+      return;
+    }
     setRechargingKey(pack.key);
     trackStore({ name: 'store_pack_selected', packKey: pack.key, coins: pack.coins, recommended: recommendedPackKey(coinTarget) === pack.key });
-    recharge.mutate(pack.key, {
+    recharge.mutate({ pack, userId: user.id }, {
       onSuccess: (res) => {
+        if (res.status === 'pending') {
+          toast.info('Tu pago está pendiente. Te acreditamos los coins apenas Google Play lo confirme.');
+          return;
+        }
+        sounds.playCoins();
         celebrate();
-        trackStore({ name: 'store_recharge_succeeded', packKey: pack.key, coins: res.amount });
+        trackStore({ name: 'store_recharge_succeeded', packKey: pack.key, coins: pack.coins });
         // Si veníamos de "te faltan coins" y ahora alcanza, la compra se retoma en un toque.
         const resume = coinTarget && res.balance >= coinTarget.item.price ? coinTarget.item : null;
         if (resume) setCoinTarget(null);
         setReceipt({
-          title: `+${res.amount.toLocaleString('es-AR')} Findy Coins`,
-          detail: `Modo demo: no se cobró dinero real. Saldo: ${res.balance.toLocaleString('es-AR')} coins.`,
+          title: `+${pack.coins.toLocaleString('es-AR')} Findy Coins`,
+          detail: `Compra acreditada. Saldo: ${res.balance.toLocaleString('es-AR')} coins.`,
           action: resume
             ? {
                 label: `Continuar con ${resume.name}`,
@@ -223,7 +250,10 @@ export const StoreView: React.FC<StoreViewProps> = ({ onOpenLikes, onOpenDiscove
             : undefined,
         });
       },
-      onError: (err: any) => toast.error(err?.message ?? 'No se pudo recargar'),
+      onError: (err: any) => {
+        if (err instanceof PlayPurchaseCancelled) return;
+        toast.error(err?.message ?? 'No se pudo completar la compra');
+      },
       onSettled: () => setRechargingKey(null),
     });
   };
@@ -420,6 +450,8 @@ export const StoreView: React.FC<StoreViewProps> = ({ onOpenLikes, onOpenDiscove
                     selectItem(item);
                   }}
                   rechargingKey={rechargingKey}
+                  canBuyCoins={canBuyCoins}
+                  localizedPrices={playPrices}
                   onRecharge={handleRecharge}
                   promoCode={promoCode}
                   onPromoCodeChange={setPromoCode}

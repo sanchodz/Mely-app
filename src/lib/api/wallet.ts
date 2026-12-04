@@ -20,11 +20,17 @@ export function listCoinPacks() {
   return apiRequest<CoinPack[]>('/wallet/packs');
 }
 
-/** Sin cobro real — ver docs/08-produccion.md del backend. */
-export function recharge(packKey: string) {
-  return apiRequest<{ amount: number; balance: number }>('/wallet/recharge', {
+export type GooglePlayVerifyResult = {
+  status: 'credited' | 'already_credited' | 'pending';
+  coins: number;
+  balance: number;
+};
+
+/** El backend verifica la compra con Google Play, acredita los coins una sola vez y la consume. */
+export function verifyGooglePlayPurchase(productId: string, purchaseToken: string) {
+  return apiRequest<GooglePlayVerifyResult>('/wallet/google-play/verify', {
     method: 'POST',
-    body: { packKey },
+    body: { productId, purchaseToken },
   });
 }
 

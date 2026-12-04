@@ -197,6 +197,8 @@ export interface ShopItem {
 
 export interface CoinPack {
   key: string;
+  /** ID del producto en Google Play Console. */
+  googleProductId?: string;
   coins: number;
   label: string;
   priceUsd: number;

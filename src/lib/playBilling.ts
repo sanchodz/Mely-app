@@ -1,13 +1,13 @@
 import { Capacitor } from '@capacitor/core';
-import { NativePurchases, PURCHASE_TYPE, type Product, type Transaction } from '@capgo/native-purchases';
+import { NativePurchases, PURCHASE_TYPE, type Transaction } from '@capgo/native-purchases';
 
 /**
  * Google Play Billing (solo en el APK/AAB de Android).
  *
- * Incluir este plugin agrega al manifest el permiso com.android.vending.BILLING,
- * que Play Console exige para crear productos. La tienda todavía no lo usa: los
- * packs de coins siguen en modo demo hasta que existan los productos en Play
- * Console y el backend valide los tokens de compra (cuenta de servicio + RTDN).
+ * Los packs de coins son productos consumibles de Play Console (findy_coins_500, …). La app compra
+ * con Play y manda el purchaseToken al backend, que verifica la compra con la API de Google Play,
+ * acredita los coins una sola vez y la consume para que se pueda volver a comprar. La app nunca
+ * acredita ni consume por su cuenta.
  */
 
 export function isPlayBillingPlatform(): boolean {
@@ -24,28 +24,48 @@ export async function isPlayBillingAvailable(): Promise<boolean> {
   }
 }
 
-/** Productos de compra única (packs de coins) por su ID de Play Console. */
-export async function getCoinProducts(productIds: string[]): Promise<Product[]> {
+/** Precio localizado de cada producto ("ARS 4.999,00"), por ID de Play Console. */
+export async function getLocalizedPrices(productIds: string[]): Promise<Record<string, string>> {
   const { products } = await NativePurchases.getProducts({
     productIdentifiers: productIds,
     productType: PURCHASE_TYPE.INAPP,
   });
-  return products;
+  return Object.fromEntries(products.map((p) => [p.identifier, p.priceString]));
+}
+
+export class PlayPurchaseCancelled extends Error {
+  constructor() {
+    super('Compra cancelada');
+    this.name = 'PlayPurchaseCancelled';
+  }
 }
 
 /**
- * Compra un pack de coins. El token de la transacción hay que mandarlo al backend
- * para que lo verifique con la API de Google Play y acredite los coins. El consumo
- * (para poder volver a comprar el mismo pack) lo hace el backend al acreditar, así
- * no se pierden compras si la app se cierra antes.
+ * Abre la hoja de pago de Play. userId va como obfuscatedAccountId: el backend lo usa para no
+ * acreditar la compra a otra cuenta y para acreditarla por RTDN si la app se cierra antes de avisar.
  */
-export async function purchaseCoinProduct(productId: string, appAccountToken?: string): Promise<Transaction> {
-  return NativePurchases.purchaseProduct({
-    productIdentifier: productId,
-    productType: PURCHASE_TYPE.INAPP,
-    quantity: 1,
-    appAccountToken,
-    isConsumable: false,
-    autoAcknowledgePurchases: false,
-  });
+export async function purchaseCoinProduct(productId: string, userId: string): Promise<Transaction> {
+  try {
+    return await NativePurchases.purchaseProduct({
+      productIdentifier: productId,
+      productType: PURCHASE_TYPE.INAPP,
+      quantity: 1,
+      appAccountToken: userId,
+      isConsumable: false,
+      autoAcknowledgePurchases: false,
+    });
+  } catch (err: any) {
+    const text = `${err?.code ?? ''} ${err?.message ?? ''}`;
+    if (/USER_CANCELED|cancel/i.test(text)) throw new PlayPurchaseCancelled();
+    throw err;
+  }
+}
+
+/** Compras hechas en Play que todavía no se consumieron (el backend no llegó a acreditarlas). */
+export async function getUnconsumedPurchases(): Promise<{ productId: string; purchaseToken: string }[]> {
+  const { purchases } = await NativePurchases.getPurchases({ productType: PURCHASE_TYPE.INAPP });
+  return purchases
+    // Purchase.PurchaseState de Play Billing: 1 = comprada (2 = pendiente de pago).
+    .filter((p) => p.purchaseToken && p.productIdentifier && p.purchaseState === '1')
+    .map((p) => ({ productId: p.productIdentifier, purchaseToken: p.purchaseToken! }));
 }

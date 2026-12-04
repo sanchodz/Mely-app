@@ -40,6 +40,10 @@ interface CoinsSectionProps {
   onResumeTarget: () => void;
   rechargingKey: string | null;
   onRecharge: (pack: CoinPack) => void;
+  /** En la app de Android se compra con Google Play; en la web no se venden coins. */
+  canBuyCoins: boolean;
+  /** Precio localizado de Play por googleProductId, cuando ya cargó. */
+  localizedPrices?: Record<string, string>;
   promoCode: string;
   onPromoCodeChange: (code: string) => void;
   redeeming: boolean;
@@ -116,6 +120,8 @@ export const CoinsSection: React.FC<CoinsSectionProps> = ({
   onResumeTarget,
   rechargingKey,
   onRecharge,
+  canBuyCoins,
+  localizedPrices,
   promoCode,
   onPromoCodeChange,
   redeeming,
@@ -136,14 +142,15 @@ export const CoinsSection: React.FC<CoinsSectionProps> = ({
         <div id="packs-title">
           <SectionTitle kicker="Recargar" title="Paquetes de coins" />
         </div>
-        {/* Las recargas no cobran dinero real todavía (ver docs/TIENDA-PLANES.md). Se dice
-            arriba de los precios, no en letra chica. */}
-        <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] px-3.5 py-3 bg-amber-50 text-amber-800 dark:bg-amber-400/10 dark:text-amber-200">
-          <Icon name="info" className="text-[18px] mt-px shrink-0" />
-          <p className="text-[13px] leading-snug">
-            <strong>Modo demo:</strong> las recargas suman coins a tu cuenta sin cobrarte dinero real.
-          </p>
-        </div>
+        {/* Los coins se cobran con Google Play: fuera de la app de Android no hay cómo pagar. */}
+        {!canBuyCoins && (
+          <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] px-3.5 py-3 bg-amber-50 text-amber-800 dark:bg-amber-400/10 dark:text-amber-200">
+            <Icon name="info" className="text-[18px] mt-px shrink-0" />
+            <p className="text-[13px] leading-snug">
+              Los paquetes de coins se compran desde la app de Android, con Google Play.
+            </p>
+          </div>
+        )}
 
         {packsLoading ? (
           <div className="flex flex-col lg:grid lg:grid-cols-4 gap-3" aria-busy="true" aria-label="Cargando paquetes">
@@ -167,6 +174,8 @@ export const CoinsSection: React.FC<CoinsSectionProps> = ({
               const recommended = recommendedKey === pack.key;
               const equivalent = equivalentLabel(packEquivalent(pack.coins, shopItems));
               const pending = rechargingKey === pack.key;
+              const priceLabel =
+                (pack.googleProductId && localizedPrices?.[pack.googleProductId]) || `US$ ${pack.priceUsd.toFixed(2)}`;
               return (
                 <li
                   key={pack.key}
@@ -202,12 +211,12 @@ export const CoinsSection: React.FC<CoinsSectionProps> = ({
                   <Button
                     variant={recommended ? 'primary' : 'secondary'}
                     onClick={() => onRecharge(pack)}
-                    disabled={rechargingKey !== null}
-                    aria-label={`Recargar ${pack.coins} coins por US$ ${pack.priceUsd.toFixed(2)} (demo)`}
+                    disabled={rechargingKey !== null || !canBuyCoins}
+                    aria-label={`Comprar ${pack.coins} coins por ${priceLabel}`}
                     className="shrink-0 h-11 min-w-[104px] lg:w-full rounded-[var(--radius-pill)] px-4 text-[14px] gap-1.5 tabular-nums"
                   >
                     {pending ? <Spinner className="text-[16px]" /> : null}
-                    {pending ? 'Recargando…' : `US$ ${pack.priceUsd.toFixed(2)}`}
+                    {pending ? 'Comprando…' : priceLabel}
                   </Button>
                 </li>
               );
